@@ -14,7 +14,7 @@ from pcc import PCUMAP
 
 
 class AtlasPlotter:
-    def __init__(self, model, X, y, label_encoder, extraction_mzs):
+    def __init__(self, model, normalized_cm, X, y, label_encoder, extraction_mzs):
         self.model = model
         self.X = X
         self.y = y
@@ -22,7 +22,7 @@ class AtlasPlotter:
         self.extraction_mzs = extraction_mzs
         self.MAX_LOC = 1500
         self.downsample = 10
-
+        self.normalized_cm = normalized_cm
 
     def get_cm_uncertainty(self, shared_weight=1, specific_weight=1):
         cm = self.model.compute_sampled_confusion_matrix(
@@ -91,7 +91,7 @@ class AtlasPlotter:
             label_names.append(self.label_encoder.inverse_transform([label])[0])
         features = np.array(features)
         #reducer = PCA(n_components=2)
-        reducer = PCUMAP(n_components=2, num_points=50, min_dist=0.95)
+        reducer = PCUMAP(n_components=2, num_points=50, min_dist=0.95, random_state=42)
         features_2d = reducer.fit_transform(features)
         return features, features_2d, labels, label_names
 
@@ -104,17 +104,17 @@ class AtlasPlotter:
         
 
 
-        if to_explain == "data":
-            self.get_cm_uncertainty(shared_weight=1, specific_weight=1)
-        elif to_explain == "model":
-            self.get_cm_uncertainty(shared_weight=1, specific_weight=1)
-        elif to_explain == "shared_model":
-            self.get_cm_uncertainty(shared_weight=1, specific_weight=0)
+        # if to_explain == "data":
+        #     self.get_cm_uncertainty(shared_weight=1, specific_weight=1)
+        # elif to_explain == "model":
+        #     self.get_cm_uncertainty(shared_weight=1, specific_weight=1)
+        # elif to_explain == "shared_model":
+        #     self.get_cm_uncertainty(shared_weight=1, specific_weight=0)
 
 
         features, features_2d, labels, label_names = self.nodes
 
-
+        
 
         if to_explain == "data":
             features_to_use = features
@@ -126,7 +126,7 @@ class AtlasPlotter:
             
             model_weight_features = model_weight_features - model_weight_features.min()
             features_to_use = model_weight_features / np.linalg.norm(model_weight_features, axis=1, keepdims=True)
-
+            
 
         
         # Filter names
@@ -156,15 +156,32 @@ class AtlasPlotter:
             max_val = np.max(features_2d_scaled[:, index])
             features_2d_scaled[:, index] = 0.05 + 0.9 * (features_2d_scaled[:, index] - min_val) / (max_val - min_val)
             features_2d_scaled[:, index] = features_2d_scaled[:, index] * self.MAX_LOC
+            
+        if to_explain == "data":
+            # Find the most top-right node (lowest y, highest x)
+            top_right_idx = np.argmin(features_2d_scaled[:, 0])
+            print("top_right_idx", top_right_idx)
+            # Move it down by adjusting its y coordinate
+            features_2d_scaled[top_right_idx, 1] += self.MAX_LOC * 0.06
+            #features_2d_scaled[top_right_idx, 0] += self.MAX_LOC * 0.02
+
+            # Find the most top-right node (lowest y, highest x)
+            top_right_idx = np.argsort(features_2d_scaled[:, 0])[1]
+            # Move it down by adjusting its y coordinate
+            features_2d_scaled[top_right_idx, 1] += self.MAX_LOC * 0.06
+            #features_2d_scaled[top_right_idx, 0] += self.MAX_LOC * 0.02
+            print("top_right_idx", top_right_idx)
+
+                        
 
 
             
-        positions = [(float(p[0]), float(p[1])) for p in zip(features_2d_scaled[:, 0], features_2d_scaled[:, 1])]
+        positions = [(self.MAX_LOC - float(p[0]), self.MAX_LOC - float(p[1])) for p in zip(features_2d_scaled[:, 0], features_2d_scaled[:, 1])]
 
         mz_index = self.extraction_mzs.index(mz_example)
 
         normalized_cm = self.normalized_cm
-        uncertainty = self.uncertainty
+        #uncertainty = self.uncertainty
         #print(self.uncertainty.shape)
         #uncertainty = self.uncertainty[mz_index]
 
@@ -256,6 +273,11 @@ class AtlasPlotter:
             plt.imshow(img_colored[::-1, :, :], zorder=0, interpolation='nearest', 
                       extent=[0, self.MAX_LOC, 0, self.MAX_LOC], aspect='auto')
 
+        plt.tight_layout()
+        plt.margins(x=0)
+        plt.margins(y=0)
+
+
 
         node_colors = [self.get_color_from_index(parent_category_to_label[node.split("_")[0]]) 
                       for node in G]
@@ -265,7 +287,14 @@ class AtlasPlotter:
 
         
         node_sizes = [(15000//2 + (n) * 100000) for n in node_sizes]
-        
+
+        # ax = plt.gca()  # Get current Axes instance
+        # ax.set_xlim(-1, 1)
+        # ax.set_ylim(-1, 1)
+
+        # Optional: turn off auto-scaling entirely
+        #ax.set_autoscale_on(False)
+
         nx.draw_networkx_nodes(G, pos=layout, node_color=node_colors, node_size=node_sizes,
                                edgecolors='black',
                                linewidths=0.5)
@@ -289,7 +318,7 @@ class AtlasPlotter:
             parts = node.split('_')
             name = parts[2] if parts[2] != 'ARTEFACT' else parts[1]
             name = name if name != 'ARTEFACT' else parts[0]
-            plt.text(pos[0], pos[1]-15, f"{name} ({group})", fontsize=60, ha='center')
+            plt.text(pos[0], pos[1]-15, f"{name} ({group})", fontsize=40, ha='center', va='bottom')
 
         # Add legend
         legend_elements = []
@@ -298,7 +327,8 @@ class AtlasPlotter:
             legend_elements.append(plt.Line2D([0], [0], marker='o', color='w',
                                             markerfacecolor=color, markersize=200,
                                             label=f'{category}\n\n\n'))
-        plt.legend(handles=legend_elements, loc='lower right', fontsize=100)
+        
+        plt.legend(handles=legend_elements, loc='lower left', fontsize=100)
 
         message = f'm/z value: {mz_example:.2f}'
         if to_explain == "data":
