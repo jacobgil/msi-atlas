@@ -12,7 +12,7 @@ setuptools.setup(
     version='1.0.0',
     author='Jacob Gildenblat',
     author_email='jacob.gildenblat@gmail.com',
-    description='Creating an anatomical atlas with msi',
+    description='Creating functional/anatomical atlases from MSI data.',
     long_description=long_description,
     long_description_content_type='text/markdown',
     url='https://github.com/jacobgil/msi-atlas',
