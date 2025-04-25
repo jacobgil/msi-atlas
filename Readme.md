@@ -3,7 +3,6 @@
 
 
 **Annotations of brain regions:**
-**-----------------------------**
 
 **The following mouse brain Mass Spectrometry Imaging data were used:**
 Jens Pahnke. 2025. The mouse brain lipidomics dataset files are available at the ProteomeXchange PRIDE repository with the dataset number PXD056609.
