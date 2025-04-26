@@ -318,7 +318,7 @@ class AtlasPlotter:
             parts = node.split('_')
             name = parts[2] if parts[2] != 'ARTEFACT' else parts[1]
             name = name if name != 'ARTEFACT' else parts[0]
-            plt.text(pos[0], pos[1]-15, f"{name} ({group})", fontsize=40, ha='center', va='bottom')
+            plt.text(pos[0], pos[1]-15, f"{name}", fontsize=40, ha='center', va='bottom')
 
         # Add legend
         legend_elements = []

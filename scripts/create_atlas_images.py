@@ -87,7 +87,7 @@ extraction_mzs = extraction_args.mzs
 
 paths = [(path + "\\0.npy", 1), (path + "\\2.npy", 0), (path + "\\1.npy", 2), (path + "\\3.npy", 3)]
 X, y, label_encoder = get_dataset(annotation_path, 
-                                  paths, subsample=10, normalization=total_ion_count)
+                                  paths, subsample=1, normalization=total_ion_count)
 y = np.array(y)
 data = {"extraction_args": extraction_args, "X": X, "y": y, "label_encoder": label_encoder}
 
