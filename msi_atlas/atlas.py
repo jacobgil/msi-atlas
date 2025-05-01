@@ -230,6 +230,11 @@ class AtlasPlotter:
 
         # Generate background image
         if mz_example is not None:
+            
+            #white background
+            #img = np.ones((self.MAX_LOC, self.MAX_LOC, 3), dtype=np.uint8) * 255
+            
+            # landscape background
             img = np.zeros((self.MAX_LOC//self.downsample, self.MAX_LOC//self.downsample))
             
             for y in tqdm.tqdm(range(0, self.MAX_LOC, self.downsample)):
