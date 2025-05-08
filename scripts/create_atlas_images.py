@@ -12,7 +12,7 @@ from msi_atlas.atlas_model_xai import AtlasModelXAI
 from msi_atlas.atlas import AtlasPlotter    
 import pyro
 # Compute RBO scores between all pairs of categories
-from rbo import rbo
+#from rbo import rbo
 from collections import defaultdict
 
 # Python implementation of RBO (simplified)
@@ -79,6 +79,11 @@ def compute_average_ranks(list_of_index_lists):
 
 path = sys.argv[1]
 annotation_path = sys.argv[2]
+
+if len(sys.argv) < 4:
+    print("add the weights output path, e.g weights.joblib")
+
+all_weights_path = sys.argv[3]
 extraction_args = eval(
     open(
         Path(path) /
@@ -86,23 +91,23 @@ extraction_args = eval(
 extraction_mzs = extraction_args.mzs
 
 paths = [(path + "\\0.npy", 1), (path + "\\2.npy", 0), (path + "\\1.npy", 2), (path + "\\3.npy", 3)]
-X, y, label_encoder = get_dataset(annotation_path, 
+X, y, slide_labels, label_encoder = get_dataset(annotation_path, 
                                   paths, subsample=1, normalization=total_ion_count)
 y = np.array(y)
 data = {"extraction_args": extraction_args, "X": X, "y": y, "label_encoder": label_encoder}
 
-mzs = joblib.load("D:\\msi_atlas\\auc_mzs.joblib")
-mzs_per_category = {}
-categories_to_remove = []
-for category, category_name in enumerate(label_encoder.classes_):
-    mzs_per_category[category] = mzs["unique"][category_name] + mzs["common"][category_name]
-    mzs_per_category[category] = [extraction_mzs.index(x[0]) for x in sorted(mzs_per_category[category], key=lambda x: x[1], reverse=True)]
+# mzs = joblib.load("D:\\msi_atlas\\auc_mzs.joblib")
+# mzs_per_category = {}
+# categories_to_remove = []
+# for category, category_name in enumerate(label_encoder.classes_):
+#     mzs_per_category[category] = mzs["unique"][category_name] + mzs["common"][category_name]
+#     mzs_per_category[category] = [extraction_mzs.index(x[0]) for x in sorted(mzs_per_category[category], key=lambda x: x[1], reverse=True)]
 
 
 # Instantiate and train the model
 model = AtlasModelXAI()
 
-num_runs = 10
+num_runs = 10 # number of models to generate
 all_weights = []
 normalized_cms = []
 
@@ -130,13 +135,6 @@ for run in range(num_runs):
         top_mz_values_specific, top_shared_indices = model.get_top_mz_values_specific(category, top_k=50, top_shared=50)
         all_specific_indices[category].append(top_mz_values_specific)
         all_shared_indices[category].append(top_shared_indices)
-    
-    
-
-
-
-
-
 
     # Get current weights
     weights = {
@@ -169,14 +167,12 @@ for i in range(len(categories)):
         ranks2 = avg_ranks[cat2]
         
         # Compute RBO score
-        rbo_score = rbo.RankingSimilarity(ranks1, ranks2).rbo()
+        #rbo_score = rbo.RankingSimilarity(ranks1, ranks2).rbo()
         # Store the score
         rbo_scores[(cat1, cat2)] = len(set(ranks1[:50]).intersection(set(ranks2[:50])))
 
 # Save RBO scores to disk
 joblib.dump({"rbo_scores": rbo_scores, "normalized_cm": normalized_cm}, "rbo_scores.joblib")
-
-
 
 
 # Average the weights
@@ -186,7 +182,7 @@ for param_name in all_weights[0].keys():
 
 # Save averaged weights to disk
 joblib.dump(avg_weights, "averaged_weights.joblib")
-
+joblib.dump(all_weights, all_weights_path)
 
 # Set the averaged weights
 pyro.clear_param_store()
@@ -196,13 +192,16 @@ for param_name, param_value in avg_weights.items():
 #model.fit(X, y, category_mz_priors=mzs_per_category, early_stop_acc=0.75, num_groups=10)
 
 
-mzs = [1179.73081311, 1207.75938587, 480.30869475, 1180.73943434, 1207.78445573, 1181.74247752, 540.0534138, 865.50307848, 866.50730465, 795.51954846]
-mzs += [347.04044459]
-mzs += [1159.91600131]
+mzs = [347.04044459]
+mzs += [1179.73081311, 1207.75938587, 480.30869475, 1180.73943434, 1207.78445573]
+mzs += [1181.74247752, 540.0534138, 865.50307848, 866.50730465, 795.51954846, 1159.91600131]
+mzs += [866.50730465]
 
-plotter = AtlasPlotter(model, normalized_cm, X, y, label_encoder, extraction_mzs)
+plotter = AtlasPlotter(model, normalized_cm, X, y, label_encoder, extraction_mzs, fontsize=150, yoffset=30)
 
-dst = "plaques_new"
+
+#dst = "Bayes-PCUMAP-landscapes" #destination folder
+dst = "mouse_specific"
 
 os.makedirs(dst, exist_ok=True)
 

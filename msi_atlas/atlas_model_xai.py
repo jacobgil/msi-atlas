@@ -14,14 +14,22 @@ import torch
 import torch.nn.functional as F
 
 class AtlasModelXAI:
-    def __init__(self, device=None):
+    def __init__(self, device=None, specific_weight=1, shared_weight=1, specific_l1_reg=0, shared_l1_reg=0, lr=1.0, max_ratio=10):
         pyro.clear_param_store()
         
         self.device = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.model = None
         self.guide = None
         self.svi = None
+        self.specific_weight = specific_weight
+        self.shared_weight  = shared_weight 
+        self.specific_l1_reg = specific_l1_reg
+        self.shared_l1_reg = shared_l1_reg
+        self.lr = lr
+        self.max_ratio = max_ratio
         
+        
+
         
     def fit(self, X, y, category_mz_priors=None, max_steps=200000, early_stop_acc=0.75, num_groups=5):
         """Fit the model to data"""
@@ -68,15 +76,28 @@ class AtlasModelXAI:
                     dist.Normal(prior_mean, torch.tensor(3, device=self.device)).to_event(1))
                 w = shared_w[group_id] + specific_w
 
-                # Encourage shared weights to dominate over specific weights
-                shared_proj = torch.matmul(torch.nn.functional.one_hot(group_id, self.G).float(), shared_w)  # [C, D]
-                specific_norms = specific_w.norm(p=2, dim=1)
-                shared_norms = shared_proj.norm(p=2, dim=1)
-                ratio = specific_norms / (shared_norms + 1e-8)
-                ratio = ratio[ratio > 1]
-                lambda_ratio = 100  # strength of regularization
-                if len(ratio) > 0:
-                    pyro.factor("shared_vs_specific_penalty", -lambda_ratio * ratio.mean())
+                
+                if self.shared_weight > 0:
+                    # Encourage shared weights to dominate over specific weights
+                    shared_proj = torch.matmul(torch.nn.functional.one_hot(group_id, self.G).float(), shared_w)  # [C, D]
+                    specific_norms = specific_w.norm(p=2, dim=1)
+                    shared_norms = shared_proj.norm(p=2, dim=1)
+                    ratio = specific_norms / (shared_norms + 1e-8)
+                    ratio = ratio[ratio > 1]
+                    lambda_ratio = 100  # strength of regularization
+                    if len(ratio) > 0:
+                        pyro.factor("shared_vs_specific_penalty", -lambda_ratio * ratio.mean())
+
+                if self.specific_l1_reg > 0:
+                    specific_norms = specific_w.norm(p=1, dim=1)
+                    pyro.factor("specific_l1", -self.specific_l1_reg * specific_norms)
+
+                    shared_proj = torch.matmul(torch.nn.functional.one_hot(group_id, self.G).float(), shared_w)  # [C, D]
+                    shared_norms = shared_proj.norm(p=1, dim=1)
+                    pyro.factor("shared_l1", -self.specific_l1_reg * shared_norms)
+
+
+
 
             # assignment_logits = pyro.param("category_group_logits", ...)
             # assignment_probs = torch.softmax(assignment_logits, dim=-1)
@@ -110,7 +131,7 @@ class AtlasModelXAI:
                 pyro.sample("specific_w", dist.Normal(specific_loc, specific_scale).to_event(1))
 
         # Train
-        optimizer = Adam({"lr": 1.0})
+        optimizer = Adam({"lr": self.lr})
         svi = SVI(model, guide, optimizer, loss=Trace_ELBO())
 
         for step in range(max_steps):
@@ -128,18 +149,42 @@ class AtlasModelXAI:
             sys.stdout.write(f"\rStep {step} - Loss: {loss:.2f} - Accuracy: {acc:.4f} - Ratio: {ratio:.4f} - Entropy: {entropy:.4f}")
             sys.stdout.flush()
             
-            if acc > early_stop_acc:
+            if acc > early_stop_acc and ratio < self.max_ratio:
                 break
 
         print(f"\nFinal Accuracy: {self._compute_accuracy():.4f}")
-        
+
+    def predict(self, tensor):
+        if isinstance(tensor, np.ndarray):
+            tensor = torch.from_numpy(tensor).to(self.device)
+            
+        """Helper to compute current model accuracy"""
+        shared_w_mean = pyro.param("shared_loc").detach()
+        specific_w_mean = pyro.param("specific_loc").detach()
+        group_assignments = torch.softmax(pyro.param("category_group_logits"), dim=-1).detach()
+
+        w_combined = torch.matmul(group_assignments, self.shared_weight * shared_w_mean) + specific_w_mean * self.specific_weight
+        logits = torch.matmul(tensor, w_combined.T)
+        predicted = torch.argmax(logits, dim=1).cpu().numpy()
+        return predicted
+
+    @property
+    def coef_(self):
+        shared_w_mean = pyro.param("shared_loc").detach()       # [G, D]
+        specific_w_mean = pyro.param("specific_loc").detach()   # [C, D]
+        group_assignments = torch.softmax(pyro.param("category_group_logits"), dim=-1).detach()  # [C, G]
+
+        shared_contrib = torch.matmul(group_assignments, shared_w_mean)  # [D]
+
+        return shared_contrib * self.shared_weight + specific_w_mean * self.specific_weight  # [D]
+
     def _compute_accuracy(self):
         """Helper to compute current model accuracy"""
         shared_w_mean = pyro.param("shared_loc").detach()
         specific_w_mean = pyro.param("specific_loc").detach()
         group_assignments = torch.softmax(pyro.param("category_group_logits"), dim=-1).detach()
 
-        w_combined = torch.matmul(group_assignments, shared_w_mean) + specific_w_mean
+        w_combined = torch.matmul(group_assignments, self.shared_weight * shared_w_mean) + specific_w_mean * self.specific_weight
         logits = torch.matmul(self.X_torch, w_combined.T)
         predicted = torch.argmax(logits, dim=1).cpu().numpy()
         y_true = self.y_torch.cpu().numpy()
@@ -163,7 +208,7 @@ class AtlasModelXAI:
         shared_contrib = torch.matmul(group_assignments[category_idx], shared_w_mean)  # [D]
         specific_contrib = specific_w_mean[category_idx]  # [D]
 
-        return shared_contrib + specific_contrib  # [D]
+        return shared_contrib * self.shared_weight + specific_contrib * self.specific_weight  # [D]
 
     def get_all_category_weights(self, specific_weight=1, shared_weight=1):
         """
@@ -198,6 +243,7 @@ class AtlasModelXAI:
         shared_std_c = np.sqrt(shared_var_c)
 
         specific_loc_c = specific_loc[category_index]
+        
         specific_std_c = specific_scale[category_index]
 
         def prob_gt_eps(mu, sigma):
@@ -218,7 +264,12 @@ class AtlasModelXAI:
         top_specific_indices = [i for i in top_specific_indices if specific_mask[i]]
         top_shared_indices = [i for i in top_shared_indices if shared_mask[i]]
 
-        top_specific_indices = [i for i in top_specific_indices if i not in top_shared_indices[:top_shared]][:top_k]
+        #print(category_index, [specific_loc_c[i] for i in top_specific_indices])
+        
+        if top_shared > 0:
+            top_specific_indices = [i for i in top_specific_indices if i not in top_shared_indices[:top_shared]][:top_k]
+        else:
+            top_specific_indices = top_specific_indices[:top_k]
 
         return top_specific_indices, top_shared_indices
 
@@ -247,8 +298,8 @@ class AtlasModelXAI:
         prob_specific = prob_gt_eps(specific_loc_c, specific_std_c)
         prob_shared = prob_gt_eps(shared_loc_c, shared_std_c)
 
-        specific_mask = prob_specific >= min_prob
-        shared_mask = prob_shared >= min_prob
+        specific_mask = prob_specific >= min_prob and specific_loc_c > 0
+        shared_mask = prob_shared >= min_prob and shared_loc_c > 0
 
         specific_loc_c = specific_loc_c - specific_std_c
         shared_loc_c = shared_loc_c - shared_std_c
