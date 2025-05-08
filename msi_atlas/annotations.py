@@ -84,6 +84,7 @@ def get_dataset(annotation_path, paths, subsample=10, average=False, ignore=[], 
     all_polygons = []
     all_categories = []
     X, y = [], []
+    slide_labels = []
 
     for path, index in paths:
         annotation_index = os.path.basename(path).split(".")[0]
@@ -94,6 +95,7 @@ def get_dataset(annotation_path, paths, subsample=10, average=False, ignore=[], 
                                                keep=keep,
                                                category_keys=category_keys)
         all_categories.append(categories)
+        
 
     label_encoder = LabelEncoder()
     label_encoder.fit(np.concatenate(all_categories))
@@ -124,23 +126,26 @@ def get_dataset(annotation_path, paths, subsample=10, average=False, ignore=[], 
                 features = rotated_data[mask == label + 1].mean(axis=0)
                 X.append(features)
                 y.append(label)
+                slide_labels.append(index)
             else:
                 features = rotated_data[mask == label + 1][::subsample, :].copy()
                 y.extend([label] * len(features))   
                 X.append(features)
+                slide_labels.extend([index] * len(features))
         del data, rotated_data
     
     if average:
         X = np.array(X)
     else:
         X = np.concatenate(X)
-    return X, y, label_encoder
+    return X, y, slide_labels, label_encoder
 
 
 def get_img(path, normalization=total_ion_count):
     img = np.load(path)
     print("using normalization", normalization)
-    img = normalization(img)
+    if normalization is not None:
+        img = normalization(img)
     return img
 
 def get_visualization(path=r"C:\Users\Jacob Gildenblat\Desktop\maldi\app\visualizations\0_SaliencyOptimization_num_epochs_300regularization_strength_0.01sampling_coresetnumber_of_points_1000.png"):

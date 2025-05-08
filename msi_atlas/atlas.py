@@ -14,7 +14,7 @@ from pcc import PCUMAP
 
 
 class AtlasPlotter:
-    def __init__(self, model, normalized_cm, X, y, label_encoder, extraction_mzs):
+    def __init__(self, model, normalized_cm, X, y, label_encoder, extraction_mzs, fontsize=150, yoffset=30):
         self.model = model
         self.X = X
         self.y = y
@@ -23,28 +23,8 @@ class AtlasPlotter:
         self.MAX_LOC = 1500
         self.downsample = 10
         self.normalized_cm = normalized_cm
-
-    def get_cm_uncertainty(self, shared_weight=1, specific_weight=1):
-        cm = self.model.compute_sampled_confusion_matrix(
-            torch.from_numpy(self.X).cuda(), 
-            torch.from_numpy(self.y).cuda(), 
-            shared_weight=shared_weight,
-            specific_weight=specific_weight,
-            num_samples=100
-        )
-        self.normalized_cm = cm / cm.sum(axis=1, keepdims=True)
-
-        sample_uncertainty = self.model.compute_data_uncertainty()
-        uncertainty = []
-        for c in range(len(self.label_encoder.classes_)):
-            mask = self.y == c
-            if mask.sum() > 0:
-                uncertainty.append(sample_uncertainty[mask].mean())
-            else:
-                uncertainty.append(0.0)
-        uncertainty = np.array(uncertainty)
-
-        self.uncertainty = uncertainty
+        self.fontsize = fontsize
+        self.yoffset = yoffset
 
     def get_figure_as_array(self, fig):
         fig.canvas.draw()
@@ -90,10 +70,10 @@ class AtlasPlotter:
             labels.append(label)
             label_names.append(self.label_encoder.inverse_transform([label])[0])
         features = np.array(features)
-        #reducer = PCA(n_components=2)
+        # reducer = PCA(n_components=2) 
         reducer = PCUMAP(n_components=2, num_points=50, min_dist=0.95, random_state=42)
         features_2d = reducer.fit_transform(features)
-        return features, features_2d, labels, label_names
+        return features, features_2d, label_names
 
         
 
@@ -102,8 +82,6 @@ class AtlasPlotter:
 
         self.nodes = self.get_nodes(to_explain)
         
-
-
         # if to_explain == "data":
         #     self.get_cm_uncertainty(shared_weight=1, specific_weight=1)
         # elif to_explain == "model":
@@ -111,10 +89,7 @@ class AtlasPlotter:
         # elif to_explain == "shared_model":
         #     self.get_cm_uncertainty(shared_weight=1, specific_weight=0)
 
-
-        features, features_2d, labels, label_names = self.nodes
-
-        
+        features, features_2d, label_names = self.nodes
 
         if to_explain == "data":
             features_to_use = features
@@ -131,7 +106,7 @@ class AtlasPlotter:
         
         # Filter names
         names = [name for name in label_names]
-        parent_categories = list(set([name.split("_")[0] for name in names]))
+        parent_categories = list(set([name.split("_")[0].replace("#", '') for name in names]))
         
         # Setup category encoding
         category_label_encoder = LabelEncoder()
@@ -181,9 +156,6 @@ class AtlasPlotter:
         mz_index = self.extraction_mzs.index(mz_example)
 
         normalized_cm = self.normalized_cm
-        #uncertainty = self.uncertainty
-        #print(self.uncertainty.shape)
-        #uncertainty = self.uncertainty[mz_index]
 
         # Build graph
         G = nx.Graph(format='png', directed=False)
@@ -197,31 +169,32 @@ class AtlasPlotter:
         # Setup edge properties
         edge_colors = []
         edge_weight = []
-        edge_alpha = []        
-        for i in range(len(normalized_cm)):
-            for j in range(len(normalized_cm)):
-                if i == j:
-                    continue
-                a, b = label_names[i], label_names[j]
-                if normalized_cm[i, j] > 0.01:
-                    
-                    if a.split("_")[0] == b.split("_")[0]:
-                        color = "red"
-                    else:
-                        color = "green"
+        edge_alpha = []
+        if normalized_cm is not None:
+            for i in range(len(normalized_cm)):
+                for j in range(len(normalized_cm)):
+                    if i == j:
+                        continue
+                    a, b = label_names[i], label_names[j]
+                    if normalized_cm[i, j] > 0.01:
+                        
+                        if a.split("_")[0] == b.split("_")[0]:
+                            color = "red"
+                        else:
+                            color = "green"
 
-                    # if "HPF" in u or "HPF" in v:
-                    #     print(u, v, color)
-                    
-                    weight = (normalized_cm[i, j]**2) * 150
-                    edges.append((a, b))
-                    edge_colors.append(color)
-                    edge_weight.append(weight)
-                    edge_alpha.append(2 * normalized_cm[i, j])
-                    #G.add_edge(a, b)
-                node_sums[a] += normalized_cm[i, j]
-                node_sums[b] += normalized_cm[i, j]
-                    
+                        # if "HPF" in u or "HPF" in v:
+                        #     print(u, v, color)
+                        
+                        weight = (normalized_cm[i, j]**2) * 150
+                        edges.append((a, b))
+                        edge_colors.append(color)
+                        edge_weight.append(weight)
+                        edge_alpha.append(2 * normalized_cm[i, j])
+                        #G.add_edge(a, b)
+                    node_sums[a] += normalized_cm[i, j]
+                    node_sums[b] += normalized_cm[i, j]
+                        
 
         # Plot
         layout = dict((n, G.nodes[n]["pos"]) for n in G.nodes())
@@ -230,8 +203,7 @@ class AtlasPlotter:
 
         # Generate background image
         if mz_example is not None:
-            
-            #white background
+            # white background
             #img = np.ones((self.MAX_LOC, self.MAX_LOC, 3), dtype=np.uint8) * 255
             
             # landscape background
@@ -268,6 +240,7 @@ class AtlasPlotter:
                     img[y//self.downsample, x//self.downsample] = val
 
             img = cv2.resize(img, (self.MAX_LOC, self.MAX_LOC), interpolation=cv2.INTER_LINEAR)
+            
             if img.shape[-1] != 3:
                 img_normalized = (img - np.min(img)) / (np.max(img) - np.min(img))
                 img_normalized_uint8 = (img_normalized * 255).astype(np.uint8)
@@ -283,15 +256,15 @@ class AtlasPlotter:
         plt.margins(y=0)
 
 
-
-        node_colors = [self.get_color_from_index(parent_category_to_label[node.split("_")[0]]) 
+        node_colors = [self.get_color_from_index(parent_category_to_label[node.split("_")[0].replace('#', '')]) 
                       for node in G]
         
-        node_sizes = np.array([node_sums[n] for n in G.nodes()])
-        node_sizes = node_sizes / node_sizes.max()
-
-        
-        node_sizes = [(15000//2 + (n) * 100000) for n in node_sizes]
+        if normalized_cm is not None:
+            node_sizes = np.array([node_sums[n] for n in G.nodes()])
+            node_sizes = node_sizes / node_sizes.max()
+            node_sizes = [(15000//2 + (n) * 100000) for n in node_sizes]
+        else:
+            node_sizes = np.array([30000 for n in G.nodes()])
 
         # ax = plt.gca()  # Get current Axes instance
         # ax.set_xlim(-1, 1)
@@ -317,20 +290,24 @@ class AtlasPlotter:
         #         edge_color=edge_colors, width=edge_weight)
 
         # Add labels
-        category_group_logits = pyro.param("category_group_logits", ...).argmax(axis=1).cpu().numpy()
         for node, pos in layout.items():
-            group = category_group_logits[self.label_encoder.transform([node])[0]]
+            node_header = None
+            if "#" in node:
+                node_header, node = node.split("#")
             parts = node.split('_')
             name = parts[2] if parts[2] != 'ARTEFACT' else parts[1]
             name = name if name != 'ARTEFACT' else parts[0]
-            plt.text(pos[0], pos[1]-15, f"{name}", fontsize=40, ha='center', va='bottom')
-
+            #plt.text(pos[0]+5, pos[1]-30, f"{node_header} {name}", fontsize=self.fontsize, ha='center', va='bottom')
+            if node_header is None:
+                plt.text(pos[0]+5, pos[1]-self.yoffset, f"{name}", fontsize=self.fontsize, ha='center', va='bottom')    
+            else:
+                plt.text(pos[0]+5, pos[1]-self.yoffset, f"{node_header} {name}", fontsize=self.fontsize, ha='center', va='bottom')
         # Add legend
         legend_elements = []
         for category in set(parent_category_to_label.keys()):
             color = self.get_color_from_index(parent_category_to_label[category])
             legend_elements.append(plt.Line2D([0], [0], marker='o', color='w',
-                                            markerfacecolor=color, markersize=200,
+                                            markerfacecolor=color, markersize=150,
                                             label=f'{category}\n\n\n'))
         
         plt.legend(handles=legend_elements, loc='lower left', fontsize=100)
