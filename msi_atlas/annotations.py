@@ -6,11 +6,11 @@ from msi_visual.normalization import total_ion_count, spatial_total_ion_count
 import numpy as np
 from PIL import Image
 import cv2
-import xgboost as xgb
 import cv2
 from sklearn.preprocessing import LabelEncoder
 from collections import defaultdict
 from functools import lru_cache
+import os
 
 
 @lru_cache(maxsize=1000)
@@ -86,7 +86,8 @@ def get_dataset(annotation_path, paths, subsample=10, average=False, ignore=[], 
     X, y = [], []
 
     for path, index in paths:
-        annotation_index = path.split("\\")[-1].split(".")[0]    
+        annotation_index = os.path.basename(path).split(".")[0]
+        
         polygons, categories = get_annotations(annotation_path,
                                                annotation_index,
                                                ignore=ignore,
@@ -98,7 +99,7 @@ def get_dataset(annotation_path, paths, subsample=10, average=False, ignore=[], 
     label_encoder.fit(np.concatenate(all_categories))
 
     for path, index in paths:
-        annotation_index = path.split("\\")[-1].split(".")[0]    
+        annotation_index = os.path.basename(path).split(".")[0]
         polygons, categories = get_annotations(annotation_path,
                                                annotation_index,
                                                ignore=ignore,
@@ -128,7 +129,7 @@ def get_dataset(annotation_path, paths, subsample=10, average=False, ignore=[], 
                 y.extend([label] * len(features))   
                 X.append(features)
         del data, rotated_data
-
+    
     if average:
         X = np.array(X)
     else:
