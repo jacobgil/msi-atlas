@@ -5,6 +5,8 @@
 - 🔍 Explainability tools for visualizing annotated regions in MSI
 - 🗺️ Tools for mapping m/z values associated with region categories using ML
 
+![Example](images/example.png)
+
 
 # Usage examples
 
@@ -31,6 +33,8 @@ plt = plotter.plot_atlas(mz=None)
 
 ## Drawing an atlas for highlighting m/z's
 pass mz=480.30, or a list of m/z's: mz=[480.30, 360]
+
+
 
 
 
