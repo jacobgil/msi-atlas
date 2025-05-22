@@ -15,8 +15,7 @@ from torchdr import UMAP
 from msi_visual.percentile_ratio import TOP3
 
 class AtlasPlotter:
-    def __init__(self, model, normalized_cm, X, y, label_encoder, extraction_mzs, fontsize=150, yoffset=30):
-        self.model = model
+    def __init__(self, normalized_cm, X, y, label_encoder, extraction_mzs, fontsize=150, yoffset=30, reducer=None):
         self.X = X
         self.y = y
         self.label_encoder = label_encoder
@@ -26,6 +25,10 @@ class AtlasPlotter:
         self.normalized_cm = normalized_cm
         self.fontsize = fontsize
         self.yoffset = yoffset
+        if reducer is not None:
+            self.reducer = reducer
+        else:
+            self.reducer = UMAP(min_dist=0.95, random_state=42)
 
     def get_figure_as_array(self, fig):
         fig.canvas.draw()
@@ -51,124 +54,65 @@ class AtlasPlotter:
         indices = np.where(self.y == label)[0]
         return self.X[indices].mean(axis=0)
 
-    def get_model_features(self, label, specific_weight=1, shared_weight=1):
-        weights = self.model.get_all_category_weights(specific_weight=specific_weight, shared_weight=shared_weight)
-        return weights[label, :].detach().cpu().numpy()
-
-    def get_nodes(self, to_explain):
+    def get_nodes(self):
         features = []
         labels = []
         label_names = []
         for label in np.unique(self.y):            
-            if to_explain == "data":
-                features.append(self.get_data_features(label))
-            else:
-                if to_explain == "model":
-                    features.append(self.get_model_features(label, specific_weight=1, shared_weight=1))
-                elif to_explain == "shared_model":
-                    features.append(self.get_model_features(label, specific_weight=0, shared_weight=1))
-
+            features.append(self.get_data_features(label))
             labels.append(label)
             label_names.append(self.label_encoder.inverse_transform([label])[0])
         features = np.array(features)
-        
-        # DR reduction 2D
-        # reducer = PCA(n_components=2) 
-        # reducer = PCUMAP(n_components=2, num_points=500, min_dist=0.95, random_state=42, epoch_to_start_correlaation_loss=0, device="cuda")
-        reducer = UMAP(min_dist=0.95, random_state=42)
-        
-        features_2d = reducer.fit_transform(features)
+        features_2d = self.reducer.fit_transform(features)
         return features, features_2d, label_names
 
 
-    def plot_atlas(self, to_explain="data", mz_example=None, filter_categories=None, colorization="data"):
-
+    def plot_atlas(self, to_explain="data", mz=None, filter_categories=None, colorization="data"):
         self.nodes = self.get_nodes(to_explain)
-        
-        # if to_explain == "data":
-        #     self.get_cm_uncertainty(shared_weight=1, specific_weight=1)
-        # elif to_explain == "model":
-        #     self.get_cm_uncertainty(shared_weight=1, specific_weight=1)
-        # elif to_explain == "shared_model":
-        #     self.get_cm_uncertainty(shared_weight=1, specific_weight=0)
-
         features, features_2d, label_names = self.nodes
-        
-
-        if to_explain == "data":
-            features_to_use = features
-        else:
-            if to_explain == "model":
-                model_weight_features = self.model.get_all_category_weights(specific_weight=1, shared_weight=1).detach().cpu().numpy()
-            elif to_explain == "shared_model":
-                model_weight_features = self.model.get_all_category_weights(specific_weight=0, shared_weight=1).detach().cpu().numpy()
-            
-            model_weight_features = model_weight_features - model_weight_features.min()
-            features_to_use = model_weight_features / np.linalg.norm(model_weight_features, axis=1, keepdims=True)
-            
-
-        
+        features_to_use = features
+    
         # Filter names
         names = [name for name in label_names]
         parent_categories = list(set([name.split("_")[0].replace("#", '') for name in names]))
-        for i in range(len(parent_categories)):
-            if "9999PLQ" in parent_categories[i]:
-                parent_categories[i] = "PLQ"
+        # for i in range(len(parent_categories)):
+        #     if "PLQ" in parent_categories[i]:
+        #         parent_categories[i] = "PLQ"
 
 
         # Setup category encoding
         category_label_encoder = LabelEncoder()
         parent_category_labels = category_label_encoder.fit_transform(parent_categories)
         parent_category_to_label = dict(zip(parent_categories, parent_category_labels))
-
         # Scale features
         features_2d_scaled = features_2d.copy()
-        
-        
         for index in [0, 1]:
-
             features_2d_scaled[:, index] = features_2d_scaled[:, index] - np.percentile(features_2d_scaled[:, index], 1)
             features_2d_scaled[:, index][features_2d_scaled[:, index] < 0.00] = 0.0
             features_2d_scaled[:, index] = features_2d_scaled[:, index] / np.percentile(features_2d_scaled[:, index], 99)
             features_2d_scaled[:, index][features_2d_scaled[:, index] > 1] = 1
-            #features_2d_scaled[:, index] = features_2d_scaled[:, index] * self.MAX_LOC
-
-
             # Scale to [0.1, 0.9] range
             min_val = np.min(features_2d_scaled[:, index])
             max_val = np.max(features_2d_scaled[:, index])
             features_2d_scaled[:, index] = 0.05 + 0.9 * (features_2d_scaled[:, index] - min_val) / (max_val - min_val)
             features_2d_scaled[:, index] = features_2d_scaled[:, index] * self.MAX_LOC
             
-        if to_explain == "data":
-            # Find the most top-right node (lowest y, highest x)
-            top_right_idx = np.argmin(features_2d_scaled[:, 0])
-            
-            # Move it down by adjusting its y coordinate
-            features_2d_scaled[top_right_idx, 1] += self.MAX_LOC * 0.06
-            #features_2d_scaled[top_right_idx, 0] += self.MAX_LOC * 0.02
-
-            # Find the most top-right node (lowest y, highest x)
-            top_right_idx = np.argsort(features_2d_scaled[:, 0])[1]
-            # Move it down by adjusting its y coordinate
-            features_2d_scaled[top_right_idx, 1] += self.MAX_LOC * 0.06
-            #features_2d_scaled[top_right_idx, 0] += self.MAX_LOC * 0.02
-            
-
-                        
-           
+        # Find the most top-right node (lowest y, highest x)
+        top_right_idx = np.argmin(features_2d_scaled[:, 0])
+        features_2d_scaled[top_right_idx, 1] += self.MAX_LOC * 0.06
+        top_right_idx = np.argsort(features_2d_scaled[:, 0])[1]
+        features_2d_scaled[top_right_idx, 1] += self.MAX_LOC * 0.06
         positions = [(self.MAX_LOC - float(p[0]), self.MAX_LOC - float(p[1])) for p in zip(features_2d_scaled[:, 0], features_2d_scaled[:, 1])]
 
-        if mz_example is None:
+        if mz is None:
             mz_index = -1
         else:
-            if isinstance(mz_example, list):
-                mz_index = [self.extraction_mzs.index(mz) for mz in mz_example]
+            if isinstance(mz, list):
+                mz_index = [self.extraction_mzs.index(mz_value) for mz_value in mz]
             else:
-                mz_index = self.extraction_mzs.index(mz_example)
+                mz_index = self.extraction_mzs.index(mz)
 
         normalized_cm = self.normalized_cm
-
         # Build graph
         G = nx.Graph(format='png', directed=False)
         for index, name in enumerate(names):
@@ -227,16 +171,9 @@ class AtlasPlotter:
         layout = dict((n, G.nodes[n]["pos"]) for n in G.nodes())
         fig = plt.figure(figsize=(40*2*3, 32*2*3))
 
-        # if colorization == "top3":
-        #     viz = TOP3()(features_to_use[None, :])[0, :]
-        #     print("viz", viz.shape)
-
-
-
-        # Generate background image
-        
+        # Generate background image        
         # if mz_example is None and colorization != "top3":
-        if mz_example is None:
+        if mz is None:
             # white background
             img = np.ones((self.MAX_LOC, self.MAX_LOC, 3), dtype=np.uint8) * 255
         
@@ -307,9 +244,6 @@ class AtlasPlotter:
         
             node_colors.append(self.get_color_from_index(parent_category_to_label[node_name]))
 
-        # node_colors = [self.get_color_from_index(parent_category_to_label[node.split("_")[0].replace('#', '')]) 
-        #               for node in G]
-
         if filter_categories is not None:
             color_nodes = set(color_nodes)
             for i, node in enumerate(G):
@@ -357,23 +291,16 @@ class AtlasPlotter:
         
         # plt.legend(handles=legend_elements, loc='lower left', fontsize=300)
 
-        if mz_example is None:
+        if mz is None:
             message = ""
         else:
-            if isinstance(mz_example, list):
+            if isinstance(mz, list):
                 message = "Multiple m/z's"
             else:
-                message = f'm/z value: {mz_example:.4f}'
+                message = f'm/z value: {mz:.4f}'
 
-        if to_explain == "data":
-            message += '                    Explaining the data'
-        elif to_explain == "model":
-            message += '                   Explaining the model'
-        elif to_explain == "shared_model":
-            message += '                   Explaining the shared model'
-
+        message += '                    Explaining the data'
         plt.text(0.01, 0.99, message,
                 transform=plt.gca().transAxes, fontsize=300, 
                 ha='left', va='top', color='white')
-        
         return plt
