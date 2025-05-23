@@ -32,7 +32,7 @@ plt = plotter.plot_atlas(mz=None)
 
 
 ## Drawing an atlas for highlighting m/z's
-pass mz=480.30, or a list of m/z's: mz=[480.30, 360]
+pass mz=480.30, or a list of m/z's: mz=[480.3011, 360.3045]
 
 
 
