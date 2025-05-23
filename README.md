@@ -39,3 +39,15 @@ pass mz=480.30, or a list of m/z's: mz=[480.30, 360]
 
 
 # Mapping m/z regions for categories: Comming soon
+
+This returns, for each category, the number of times an m/z is selected among 'num_runs' models.
+```python
+from msi_atlas.mapping import feature_stability_with_noise
+
+selection_frequencies = feature_stability_with_noise(X, 
+                                 y, 
+                                 num_runs=100, 
+                                 noise_dim=50, 
+                                 subsample_ratio=0.5, 
+                                 random_state=None):
+```
